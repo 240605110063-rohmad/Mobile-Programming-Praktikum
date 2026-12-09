@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uaspraktikum/models/notification_settings.dart';
+import 'package:uaspraktikum/models/prayer_times.dart';
 import 'package:uaspraktikum/services/settings_store.dart';
 import 'package:uaspraktikum/services/weather_alert_planner.dart';
 
@@ -10,6 +11,14 @@ WeatherAlert _rainAlert() => WeatherAlert(
   title: 'Peringatan Cuaca Hujan',
   body: 'bawa payung',
   day: DateTime(2026, 11, 13, 12),
+);
+
+PrayerAlert _prayerAlert(Prayer prayer, {int reminder = 0}) => PrayerAlert(
+  kind: prayer,
+  title: 'Sudah Masuk Waktu ${prayer.label}',
+  body: 'Mari salat tepat waktu.',
+  day: DateTime(2026, 11, 13, 12),
+  reminderMinutes: reminder,
 );
 
 void main() {
@@ -41,7 +50,7 @@ void main() {
     await state.updateWeather(testBundle());
 
     expect(scheduler.syncCalls, 0);
-    expect(scheduler.cancelCalls, 1);
+    expect(scheduler.cancelWeatherCalls, 1);
     expect(state.scheduleMessage, contains('dinonaktifkan'));
   });
 
@@ -61,6 +70,8 @@ void main() {
       clearAlerts: false,
       hour: 5,
       minute: 15,
+      prayerEnabled: true,
+      prayerReminderMinutes: 10,
     );
     await state.applySettings(next);
 
@@ -87,6 +98,8 @@ void main() {
       clearAlerts: true,
       hour: 6,
       minute: 45,
+      prayerEnabled: true,
+      prayerReminderMinutes: 5,
     );
     final state = createTestAppState(
       store: InMemorySettingsStore(stored),
@@ -96,5 +109,63 @@ void main() {
 
     expect(state.settings, stored);
     expect(state.settingsLoading, isFalse);
+  });
+
+  group('Notifikasi Jadwal Salat State', () {
+    test('updatePrayerTimes menjadwalkan pengingat saat prayerEnabled true', () async {
+      final scheduler = FakeNotificationScheduler(
+        prayerAlerts: [
+          _prayerAlert(Prayer.fajr),
+          _prayerAlert(Prayer.dhuhr),
+        ],
+      );
+      final state = createTestAppState(
+        scheduler: scheduler,
+        settings: const NotificationSettings(prayerEnabled: true),
+      );
+
+      await state.updatePrayerTimes(testPrayerTimes());
+
+      expect(scheduler.syncPrayerCalls, 1);
+      expect(state.scheduledPrayerAlerts.length, 2);
+      expect(state.prayerScheduleMessage, contains('2 pengingat salat aktif'));
+    });
+
+    test('updatePrayerTimes membatalkan jadwal saat prayerEnabled false', () async {
+      final scheduler = FakeNotificationScheduler();
+      final state = createTestAppState(
+        scheduler: scheduler,
+        settings: const NotificationSettings(prayerEnabled: false),
+      );
+
+      await state.updatePrayerTimes(testPrayerTimes());
+
+      expect(scheduler.syncPrayerCalls, 0);
+      expect(scheduler.cancelPrayerCalls, 1);
+      expect(state.scheduledPrayerAlerts, isEmpty);
+      expect(state.prayerScheduleMessage, contains('dinonaktifkan'));
+    });
+
+    test('updatePrayerTimes membatalkan jika seluruh toggle salat mati', () async {
+      final scheduler = FakeNotificationScheduler();
+      final state = createTestAppState(
+        scheduler: scheduler,
+        settings: const NotificationSettings(
+          prayerEnabled: true,
+          prayerFajr: false,
+          prayerDhuhr: false,
+          prayerAsr: false,
+          prayerMaghrib: false,
+          prayerIsha: false,
+        ),
+      );
+
+      await state.updatePrayerTimes(testPrayerTimes());
+
+      expect(scheduler.syncPrayerCalls, 0);
+      expect(scheduler.cancelPrayerCalls, 1);
+      expect(state.scheduledPrayerAlerts, isEmpty);
+      expect(state.prayerScheduleMessage, contains('Aktifkan minimal satu'));
+    });
   });
 }

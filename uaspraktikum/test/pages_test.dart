@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uaspraktikum/main.dart';
 import 'package:uaspraktikum/models/notification_settings.dart';
+import 'package:uaspraktikum/pages/home_shell.dart';
 import 'package:uaspraktikum/pages/information_page.dart';
 import 'package:uaspraktikum/pages/notification_settings_page.dart';
 import 'package:uaspraktikum/pages/prayer_page.dart';
@@ -177,6 +178,69 @@ void main() {
 
       state.dispose();
     });
+
+    testWidgets('mengaktifkan notifikasi salat dan mengatur pengingat sebelum waktu', (
+      tester,
+    ) async {
+      _useLargeSurface(tester);
+      final scheduler = FakeNotificationScheduler(permissionGranted: true);
+      final state = createTestAppState(scheduler: scheduler);
+      await state.updatePrayerTimes(testPrayerTimes());
+
+      await tester.pumpWidget(
+        MaterialApp(home: NotificationSettingsPage(appState: state)),
+      );
+      await tester.pump();
+
+      // Aktifkan salat
+      expect(state.settings.prayerEnabled, isFalse);
+      await tester.tap(find.text('Aktifkan notifikasi salat'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(state.settings.prayerEnabled, isTrue);
+      expect(scheduler.permissionRequests, 1);
+
+      // Buka dialog pilihan menit pengingat
+      await tester.tap(find.text('Waktu pengingat'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pengingat Sebelum Salat'), findsOneWidget);
+      expect(find.text('10 menit sebelumnya'), findsOneWidget);
+
+      await tester.tap(find.text('10 menit sebelumnya'));
+      await tester.pumpAndSettle();
+
+      expect(state.settings.prayerReminderMinutes, 10);
+      expect(find.text('10 menit sebelum'), findsWidgets);
+
+      state.dispose();
+    });
+
+    testWidgets('mengatur toggle per waktu salat individual', (tester) async {
+      _useLargeSurface(tester);
+      final state = createTestAppState(
+        settings: const NotificationSettings(
+          prayerEnabled: true,
+          prayerFajr: true,
+          prayerDhuhr: true,
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(home: NotificationSettingsPage(appState: state)),
+      );
+      await tester.pump();
+
+      expect(state.settings.prayerDhuhr, isTrue);
+      await tester.tap(find.text('Zuhur'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(state.settings.prayerDhuhr, isFalse);
+
+      state.dispose();
+    });
   });
 
   group('InformationPage', () {
@@ -203,12 +267,17 @@ void main() {
       final state = createTestAppState();
       addTearDown(state.dispose);
 
-      await tester.pumpWidget(MyApp(appState: state));
+      await tester.pumpWidget(
+        MyApp(
+          appState: state,
+          initialHome: HomeShell(appState: state),
+        ),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
       // Halaman cuaca adalah halaman utama.
-      expect(find.text('Cari nama kota...'), findsOneWidget);
+      expect(find.text('Cari lokasi...'), findsOneWidget);
 
       await tester.tap(find.text('Informasi'));
       await tester.pump();
@@ -224,12 +293,12 @@ void main() {
       await tester.tap(find.text('Notifikasi'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('Notifikasi Cuaca'), findsOneWidget);
+      expect(find.text('Notifikasi Aplikasi'), findsOneWidget);
 
       await tester.tap(find.text('Cuaca'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('Cari nama kota...'), findsOneWidget);
+      expect(find.text('Cari lokasi...'), findsOneWidget);
 
       // Unmount untuk menghentikan timer countdown jadwal salat.
       await tester.pumpWidget(const SizedBox());

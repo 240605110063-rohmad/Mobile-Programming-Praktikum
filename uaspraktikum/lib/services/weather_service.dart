@@ -27,6 +27,8 @@ class WeatherService {
   final String _apiKey;
   final Duration timeout;
 
+  bool get hasApiKey => _apiKey.isNotEmpty;
+
   void dispose() => _client.close();
 
   /// Ambil cuaca berdasarkan koordinat.
@@ -222,6 +224,8 @@ class WeatherService {
         break;
       case 401:
         throw const ApiKeyInvalidException();
+      case 403:
+        throw const ApiKeyForbiddenException();
       case 404:
         throw LocationNotFoundException('koordinat tersebut');
       case 429:

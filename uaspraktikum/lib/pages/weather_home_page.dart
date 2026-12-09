@@ -74,10 +74,8 @@ class WeatherHomePage extends StatefulWidget {
   State<WeatherHomePage> createState() => _WeatherHomePageState();
 }
 
-class _WeatherHomePageState extends State<WeatherHomePage> {
-  final TextEditingController _cityController = TextEditingController(
-    text: 'Jakarta',
-  );
+class _WeatherHomePageState extends State<WeatherHomePage> with WidgetsBindingObserver {
+  final TextEditingController _cityController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
 
   late final WeatherService _weatherService =
@@ -93,6 +91,7 @@ class _WeatherHomePageState extends State<WeatherHomePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Langsung deteksi lokasi saat aplikasi dibuka (izin diminta oleh sistem).
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -102,9 +101,56 @@ class _WeatherHomePageState extends State<WeatherHomePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _cityController.dispose();
     _searchFocus.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.resumed && mounted) {
+      _checkGpsAndHandle();
+    }
+  }
+
+  Future<void> _checkGpsAndHandle() async {
+    if (!mounted) return;
+
+    bool gpsEnabled;
+    try {
+      gpsEnabled = await _locationService.isLocationServiceEnabled();
+    } catch (_) {
+      gpsEnabled = true; // fallback: jangan tampilkan pesan GPS mati
+    }
+    if (!mounted) return;
+
+    if (!gpsEnabled) {
+      // GPS dimatikan - hentikan deteksi lokasi otomatis, tampilkan UI GPS mati
+      setState(() {
+        _detectingLocation = false;
+        _locationFailure = const LocationFailure(
+          LocationFailureReason.serviceDisabled,
+          'Aktifkan layanan lokasi pada perangkat agar kami dapat mendeteksi '
+          'posisi Anda dan menampilkan informasi cuaca secara otomatis.',
+        );
+        _future = null;
+        _lastRequest = null;
+      });
+      return;
+    }
+
+    // GPS aktif - cek permission dan coba ambil lokasi jika sebelumnya gagal karena GPS
+    final failure = _locationFailure;
+    final shouldRetry =
+        (failure is LocationFailure &&
+            failure.reason == LocationFailureReason.serviceDisabled) ||
+        (_lastRequest is _CoordinateRequest && _future == null);
+
+    if (shouldRetry) {
+      await _useCurrentLocation();
+    }
   }
 
   void _run(_WeatherRequest request) {
@@ -262,10 +308,12 @@ class _WeatherHomePageState extends State<WeatherHomePage> {
                   child: TextField(
                     controller: _cityController,
                     focusNode: _searchFocus,
+                    style: const TextStyle(color: Colors.black87),
                     textInputAction: TextInputAction.search,
                     onSubmitted: (_) => _searchByCity(),
                     decoration: InputDecoration(
-                      hintText: 'Cari nama kota...',
+                      hintText: 'Cari lokasi...',
+                      hintStyle: const TextStyle(color: Colors.grey),
                       prefixIcon: const Icon(
                         Icons.search,
                         color: appPrimary,
@@ -671,11 +719,23 @@ class _WeatherHomePageState extends State<WeatherHomePage> {
     if (failure?.reason == LocationFailureReason.serviceDisabled) {
       actions.add(
         ElevatedButton.icon(
-          onPressed: _locationService.openLocationSettings,
+          onPressed: _openLocationSettingsAndRetry,
           icon: const Icon(Icons.location_on),
-          label: const Text('Aktifkan GPS'),
+          label: const Text('Aktifkan Lokasi'),
         ),
       );
+      // Tombol "Cari Kota Manual" tetap tersedia walau GPS mati.
+      actions.add(
+        TextButton.icon(
+          onPressed: _focusManualSearch,
+          icon: const Icon(Icons.search, color: Colors.white),
+          label: const Text(
+            'Cari Kota Manual',
+            style: TextStyle(color: Colors.white),
+          ),
+        ),
+      );
+      return actions;
     }
 
     if (failure?.reason == LocationFailureReason.permissionDeniedForever) {
@@ -686,15 +746,16 @@ class _WeatherHomePageState extends State<WeatherHomePage> {
           label: const Text('Buka Pengaturan'),
         ),
       );
+    } else {
+      actions.add(
+        ElevatedButton.icon(
+          onPressed: _retryLastRequest,
+          icon: const Icon(Icons.refresh),
+          label: const Text('Coba Lagi'),
+        ),
+      );
     }
 
-    actions.add(
-      ElevatedButton.icon(
-        onPressed: _retryLastRequest,
-        icon: const Icon(Icons.refresh),
-        label: const Text('Coba Lagi'),
-      ),
-    );
     actions.add(
       TextButton.icon(
         onPressed: _focusManualSearch,
@@ -708,13 +769,22 @@ class _WeatherHomePageState extends State<WeatherHomePage> {
     return actions;
   }
 
+  Future<void> _openLocationSettingsAndRetry() async {
+    await _locationService.openLocationSettings();
+    if (!mounted) return;
+    // Setelah pengguna kembali dari pengaturan, cek ulang status GPS.
+    await _checkGpsAndHandle();
+  }
+
   IconData _errorIcon(AppException error) {
     if (error is NetworkException) return Icons.wifi_off;
     if (error is LocationNotFoundException) return Icons.location_off;
     if (error is ServerException || error is RateLimitException) {
       return Icons.cloud_off;
     }
-    if (error is ApiKeyMissingException || error is ApiKeyInvalidException) {
+    if (error is ApiKeyMissingException ||
+        error is ApiKeyInvalidException ||
+        error is ApiKeyForbiddenException) {
       return Icons.key_off;
     }
     if (error is LocationFailure) {
@@ -736,6 +806,7 @@ class _WeatherHomePageState extends State<WeatherHomePage> {
   String _errorTitle(AppException error) {
     if (error is ApiKeyMissingException) return 'API key belum diatur';
     if (error is ApiKeyInvalidException) return 'API key ditolak';
+    if (error is ApiKeyForbiddenException) return 'Akses API dilarang (HTTP 403)';
     if (error is LocationNotFoundException) return 'Lokasi tidak ditemukan';
     if (error is NetworkException) return 'Tidak ada koneksi';
     if (error is RateLimitException) return 'Kuota API habis';
@@ -743,7 +814,7 @@ class _WeatherHomePageState extends State<WeatherHomePage> {
     if (error is LocationFailure) {
       switch (error.reason) {
         case LocationFailureReason.serviceDisabled:
-          return 'GPS tidak aktif';
+          return 'Lokasi Belum Aktif';
         case LocationFailureReason.permissionDenied:
           return 'Izin lokasi ditolak';
         case LocationFailureReason.permissionDeniedForever:

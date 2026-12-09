@@ -81,10 +81,14 @@ class FakeWeatherService extends WeatherService {
   final WeatherBundle? bundle;
   final AppException? error;
   int calls = 0;
+  String? lastCity;
+  double? lastLatitude;
+  double? lastLongitude;
 
   @override
   Future<WeatherBundle> searchByCity(String city) async {
     calls++;
+    lastCity = city;
     if (error != null) throw error!;
     return bundle ?? testBundle();
   }
@@ -97,6 +101,8 @@ class FakeWeatherService extends WeatherService {
     String? fallbackLabel,
   }) async {
     calls++;
+    lastLatitude = latitude;
+    lastLongitude = longitude;
     if (error != null) throw error!;
     return bundle ?? testBundle();
   }
@@ -141,15 +147,20 @@ class FakeNotificationScheduler implements WeatherNotificationScheduler {
   FakeNotificationScheduler({
     this.permissionGranted = true,
     this.alerts = const [],
+    this.prayerAlerts = const [],
   });
 
   bool permissionGranted;
   List<WeatherAlert> alerts;
+  List<PrayerAlert> prayerAlerts;
   int permissionRequests = 0;
-  int cancelCalls = 0;
+  int cancelWeatherCalls = 0;
+  int cancelPrayerCalls = 0;
   int syncCalls = 0;
+  int syncPrayerCalls = 0;
   int testNotificationCalls = 0;
   List<NotificationSettings> syncSettings = [];
+  List<NotificationSettings> syncPrayerSettings = [];
   String? lastLocationLabel;
 
   @override
@@ -162,7 +173,7 @@ class FakeNotificationScheduler implements WeatherNotificationScheduler {
   }
 
   @override
-  Future<List<WeatherAlert>> syncForecast({
+  Future<List<WeatherAlert>> syncWeatherForecast({
     required List<DailyForecast> forecast,
     required NotificationSettings settings,
     required String locationLabel,
@@ -174,8 +185,32 @@ class FakeNotificationScheduler implements WeatherNotificationScheduler {
   }
 
   @override
+  Future<List<PrayerAlert>> syncPrayerSchedule({
+    required PrayerTimes prayerTimes,
+    required NotificationSettings settings,
+    required String locationLabel,
+    required String timezone,
+  }) async {
+    syncPrayerCalls++;
+    syncPrayerSettings.add(settings);
+    lastLocationLabel = locationLabel;
+    return prayerAlerts;
+  }
+
+  @override
+  Future<void> cancelWeatherAlerts() async {
+    cancelWeatherCalls++;
+  }
+
+  @override
+  Future<void> cancelPrayerAlerts() async {
+    cancelPrayerCalls++;
+  }
+
+  @override
   Future<void> cancelAll() async {
-    cancelCalls++;
+    cancelWeatherCalls++;
+    cancelPrayerCalls++;
   }
 
   @override

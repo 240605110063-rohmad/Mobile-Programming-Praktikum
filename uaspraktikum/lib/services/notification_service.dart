@@ -5,9 +5,10 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../models/forecast.dart';
 import '../models/notification_settings.dart';
+import '../models/prayer_times.dart';
 import 'weather_alert_planner.dart';
 
-/// Kontrak penjadwalan notifikasi cuaca (notifikasi LOKAL, bukan push server).
+/// Kontrak penjadwalan notifikasi (cuaca + salat).
 abstract class WeatherNotificationScheduler {
   /// Siapkan plugin + zona waktu. Mengembalikan false jika platform tidak
   /// mendukung notifikasi (mis. unit test / perangkat tanpa fitur ini).
@@ -16,15 +17,24 @@ abstract class WeatherNotificationScheduler {
   /// Minta izin notifikasi (Android 13+ memakai dialog sistem).
   Future<bool> requestPermission();
 
-  /// Jadwalkan ulang notifikasi dari prakiraan terbaru.
-  ///
-  /// Notifikasi lama dengan ID tetap dibatalkan lebih dulu sehingga tidak ada
-  /// duplikat untuk kondisi cuaca yang sama.
-  Future<List<WeatherAlert>> syncForecast({
+  /// Jadwalkan ulang notifikasi cuaca dari prakiraan terbaru.
+  Future<List<WeatherAlert>> syncWeatherForecast({
     required List<DailyForecast> forecast,
     required NotificationSettings settings,
     required String locationLabel,
   });
+
+  /// Jadwalkan ulang notifikasi salat dari jadwal terbaru.
+  Future<List<PrayerAlert>> syncPrayerSchedule({
+    required PrayerTimes prayerTimes,
+    required NotificationSettings settings,
+    required String locationLabel,
+    required String timezone,
+  });
+
+  Future<void> cancelWeatherAlerts();
+
+  Future<void> cancelPrayerAlerts();
 
   Future<void> cancelAll();
 
@@ -40,11 +50,25 @@ class NoopNotificationScheduler implements WeatherNotificationScheduler {
   Future<bool> requestPermission() async => false;
 
   @override
-  Future<List<WeatherAlert>> syncForecast({
+  Future<List<WeatherAlert>> syncWeatherForecast({
     required List<DailyForecast> forecast,
     required NotificationSettings settings,
     required String locationLabel,
   }) async => const [];
+
+  @override
+  Future<List<PrayerAlert>> syncPrayerSchedule({
+    required PrayerTimes prayerTimes,
+    required NotificationSettings settings,
+    required String locationLabel,
+    required String timezone,
+  }) async => const [];
+
+  @override
+  Future<void> cancelWeatherAlerts() async {}
+
+  @override
+  Future<void> cancelPrayerAlerts() async {}
 
   @override
   Future<void> cancelAll() async {}
@@ -63,10 +87,18 @@ class LocalNotificationScheduler implements WeatherNotificationScheduler {
 
   static const int rainNotificationId = 4101;
   static const int clearNotificationId = 4102;
-  static const String channelId = 'weather_alerts';
-  static const String channelName = 'Peringatan Cuaca';
-  static const String channelDescription =
+  static const int prayerNotificationIdBase = 5000;
+  static const int prayerReminderNotificationIdBase = 5100;
+
+  static const String weatherChannelId = 'weather_alerts';
+  static const String weatherChannelName = 'Peringatan Cuaca';
+  static const String weatherChannelDescription =
       'Pengingat lokal berdasarkan prakiraan cuaca (bukan push notification).';
+
+  static const String prayerChannelId = 'prayer_alerts';
+  static const String prayerChannelName = 'Jadwal Salat';
+  static const String prayerChannelDescription =
+      'Pengingat otomatis ketika memasuki waktu salat fardu.';
 
   final FlutterLocalNotificationsPlugin _plugin;
   final DateTime Function() _clock;
@@ -91,7 +123,6 @@ class LocalNotificationScheduler implements WeatherNotificationScheduler {
       await _plugin.initialize(settings: initializationSettings);
       return _available = true;
     } catch (_) {
-      // Plugin tidak tersedia (mis. unit test): jangan pernah melempar error.
       return _available = false;
     }
   }
@@ -122,7 +153,7 @@ class LocalNotificationScheduler implements WeatherNotificationScheduler {
   }
 
   @override
-  Future<List<WeatherAlert>> syncForecast({
+  Future<List<WeatherAlert>> syncWeatherForecast({
     required List<DailyForecast> forecast,
     required NotificationSettings settings,
     required String locationLabel,
@@ -136,20 +167,18 @@ class LocalNotificationScheduler implements WeatherNotificationScheduler {
     );
 
     try {
-      await _cancelWeatherAlerts();
+      await cancelWeatherAlerts();
       for (final alert in alerts) {
         final id = alert.kind == WeatherAlertKind.rain
             ? rainNotificationId
             : clearNotificationId;
-        await _schedule(id: id, alert: alert, settings: settings);
+        await _scheduleWeather(id: id, alert: alert, settings: settings);
       }
-    } catch (_) {
-      // Penjadwalan gagal (mis. izin dicabut): aplikasi tetap berjalan.
-    }
+    } catch (_) {}
     return alerts;
   }
 
-  Future<void> _schedule({
+  Future<void> _scheduleWeather({
     required int id,
     required WeatherAlert alert,
     required NotificationSettings settings,
@@ -167,9 +196,9 @@ class LocalNotificationScheduler implements WeatherNotificationScheduler {
     }
 
     const androidDetails = AndroidNotificationDetails(
-      channelId,
-      channelName,
-      channelDescription: channelDescription,
+      weatherChannelId,
+      weatherChannelName,
+      channelDescription: weatherChannelDescription,
       importance: Importance.defaultImportance,
       priority: Priority.defaultPriority,
       icon: '@mipmap/ic_launcher',
@@ -187,19 +216,109 @@ class LocalNotificationScheduler implements WeatherNotificationScheduler {
     );
   }
 
-  Future<void> _cancelWeatherAlerts() async {
+  @override
+  Future<List<PrayerAlert>> syncPrayerSchedule({
+    required PrayerTimes prayerTimes,
+    required NotificationSettings settings,
+    required String locationLabel,
+    required String timezone,
+  }) async {
+    if (!await ensureInitialized()) return const [];
+
+    final alerts = buildPrayerAlerts(
+      prayerTimes: prayerTimes,
+      settings: settings,
+      locationLabel: locationLabel,
+      clock: _clock,
+    );
+
+    try {
+      await cancelPrayerAlerts();
+      for (final alert in alerts) {
+        final id = alert.reminderMinutes == 0
+            ? prayerNotificationIdBase + alert.kind.index
+            : prayerReminderNotificationIdBase + alert.kind.index;
+        await _schedulePrayer(
+          id: id,
+          alert: alert,
+          settings: settings,
+          timezone: timezone,
+        );
+      }
+    } catch (_) {}
+    return alerts;
+  }
+
+  tz.Location _resolveLocation(String timezone) {
+    try {
+      if (timezone.isNotEmpty && timezone != 'Waktu lokal') {
+        return tz.getLocation(timezone);
+      }
+    } catch (_) {}
+    return tz.local;
+  }
+
+  Future<void> _schedulePrayer({
+    required int id,
+    required PrayerAlert alert,
+    required NotificationSettings settings,
+    required String timezone,
+  }) async {
+    final location = _resolveLocation(timezone);
+
+    final androidDetails = AndroidNotificationDetails(
+      prayerChannelId,
+      prayerChannelName,
+      channelDescription: prayerChannelDescription,
+      importance: Importance.high,
+      priority: Priority.high,
+      icon: '@mipmap/ic_launcher',
+      playSound: settings.prayerSound,
+      enableVibration: settings.prayerVibrate,
+    );
+    final details = NotificationDetails(android: androidDetails);
+
+    final scheduledDate = tz.TZDateTime(
+      location,
+      alert.day.year,
+      alert.day.month,
+      alert.day.day,
+      alert.day.hour,
+      alert.day.minute,
+    );
+
+    await _plugin.zonedSchedule(
+      id: id,
+      title: alert.title,
+      body: alert.body,
+      scheduledDate: scheduledDate,
+      notificationDetails: details,
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      payload: 'prayer_${alert.kind.name}',
+    );
+  }
+
+  @override
+  Future<void> cancelWeatherAlerts() async {
     await _plugin.cancel(id: rainNotificationId);
     await _plugin.cancel(id: clearNotificationId);
+  }
+
+  @override
+  Future<void> cancelPrayerAlerts() async {
+    for (int i = 0; i < 6; i++) {
+      await _plugin.cancel(id: prayerNotificationIdBase + i);
+      await _plugin.cancel(id: prayerReminderNotificationIdBase + i);
+    }
   }
 
   @override
   Future<void> cancelAll() async {
     if (!await ensureInitialized()) return;
     try {
-      await _cancelWeatherAlerts();
-    } catch (_) {
-      // Diabaikan.
-    }
+      await cancelWeatherAlerts();
+      await cancelPrayerAlerts();
+    } catch (_) {}
   }
 
   @override
@@ -207,9 +326,9 @@ class LocalNotificationScheduler implements WeatherNotificationScheduler {
     if (!await ensureInitialized()) return;
     try {
       const androidDetails = AndroidNotificationDetails(
-        channelId,
-        channelName,
-        channelDescription: channelDescription,
+        weatherChannelId,
+        weatherChannelName,
+        channelDescription: weatherChannelDescription,
         importance: Importance.high,
         priority: Priority.high,
         icon: '@mipmap/ic_launcher',
@@ -217,13 +336,9 @@ class LocalNotificationScheduler implements WeatherNotificationScheduler {
       await _plugin.show(
         id: 4100,
         title: 'Notifikasi Cuaca Aktif',
-        body:
-            'Pengingat cuaca untuk $locationLabel akan muncul sesuai '
-            'prakiraan.',
+        body: 'Pengingat cuaca untuk $locationLabel akan muncul sesuai prakiraan.',
         notificationDetails: const NotificationDetails(android: androidDetails),
       );
-    } catch (_) {
-      // Diabaikan.
-    }
+    } catch (_) {}
   }
 }

@@ -3,9 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/prayer_times.dart';
+import '../pages/prayer_dhikr_page.dart';
+import '../pages/sunnah_prayer_page.dart';
 import '../services/app_exception.dart';
 import '../state/app_state.dart';
 import '../ui/app_style.dart';
+import '../ui/worship_style.dart';
 import '../widgets/zikir_section.dart';
 
 const _monthNames = [
@@ -38,26 +41,44 @@ class PrayerPage extends StatefulWidget {
   State<PrayerPage> createState() => _PrayerPageState();
 }
 
-class _PrayerPageState extends State<PrayerPage> {
+class _PrayerPageState extends State<PrayerPage> with WidgetsBindingObserver {
   PrayerTimes? _times;
   AppException? _error;
   bool _loading = false;
   double? _loadedLatitude;
   double? _loadedLongitude;
+  DateTime? _loadedDate;
+  DateTime? _lastUpdateTime;
   Timer? _ticker;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.appState.addListener(_onAppStateChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadIfNeeded());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
     widget.appState.removeListener(_onAppStateChanged);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final now = DateTime.now();
+      final dateChanged = _loadedDate != null &&
+          (now.year != _loadedDate!.year ||
+              now.month != _loadedDate!.month ||
+              now.day != _loadedDate!.day);
+      if (dateChanged || _error != null) {
+        _loadIfNeeded(force: true);
+      }
+    }
   }
 
   void _onAppStateChanged() {
@@ -75,7 +96,15 @@ class _PrayerPageState extends State<PrayerPage> {
     final latitude = widget.appState.latitude;
     final longitude = widget.appState.longitude;
     if (latitude == null || longitude == null) return;
-    if (!force && _times != null && latitude == _loadedLatitude &&
+    final now = DateTime.now();
+    final dateChanged = _loadedDate == null ||
+        now.year != _loadedDate!.year ||
+        now.month != _loadedDate!.month ||
+        now.day != _loadedDate!.day;
+    if (!force &&
+        !dateChanged &&
+        _times != null &&
+        latitude == _loadedLatitude &&
         longitude == _loadedLongitude) {
       return;
     }
@@ -102,12 +131,16 @@ class _PrayerPageState extends State<PrayerPage> {
         timezone: timezone,
       );
       if (!mounted) return;
+      final now = DateTime.now();
       setState(() {
         _times = times;
         _loadedLatitude = latitude;
         _loadedLongitude = longitude;
+        _loadedDate = DateTime(now.year, now.month, now.day);
+        _lastUpdateTime = now;
         _error = null;
       });
+      widget.appState.updatePrayerTimes(times);
       _startTicker();
     } on AppException catch (error) {
       if (!mounted) return;
@@ -221,9 +254,98 @@ class _PrayerPageState extends State<PrayerPage> {
             textAlign: TextAlign.center,
             style: TextStyle(color: Colors.white70, fontSize: 11),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 20),
+          _buildWorshipEntryCard(
+            icon: Icons.mosque_outlined,
+            title: 'Salat Sunah',
+            subtitle: 'Lihat panduan 7 salat sunah lengkap dengan referensi.',
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const SunnahPrayerListPage(),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          _buildWorshipEntryCard(
+            icon: Icons.auto_stories_outlined,
+            title: 'Doa & Dzikir Setelah Salat',
+            subtitle: 'Arab, Latin, terjemahan, jumlah, dan sumber bacaan.',
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const PrayerDhikrListPage(),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 24),
           const ZikirSection(),
         ],
+      ),
+    );
+  }
+
+  Widget _buildWorshipEntryCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: worshipCardDecoration(),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: worshipAccent.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, color: worshipAccent, size: 22),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        color: worshipText,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        color: worshipSecondaryText,
+                        fontSize: 12,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Icon(
+                Icons.arrow_forward_ios,
+                size: 16,
+                color: worshipAccent,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -363,6 +485,14 @@ class _PrayerPageState extends State<PrayerPage> {
                     fontSize: 12,
                   ),
                 ),
+                if (_lastUpdateTime != null)
+                  Text(
+                    'Diperbarui: ${_lastUpdateTime!.hour.toString().padLeft(2, '0')}:${_lastUpdateTime!.minute.toString().padLeft(2, '0')}:${_lastUpdateTime!.second.toString().padLeft(2, '0')}',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.5),
+                      fontSize: 10,
+                    ),
+                  ),
                 if (times.hijri != null)
                   Text(
                     times.hijri!.formatted,
@@ -448,11 +578,37 @@ class _PrayerPageState extends State<PrayerPage> {
   List<Widget> _buildPrayerRows(PrayerTimes times) {
     final now = DateTime.now();
     final next = times.upcomingPrayer(now).$1;
+    final settings = widget.appState.settings;
 
     return Prayer.values.map((prayer) {
       final time = times.times[prayer];
       if (time == null) return const SizedBox.shrink();
       final isNext = prayer == next && prayer.isObligatory;
+
+      // Status notifikasi untuk waktu salat ini
+      bool isNotificationActive = false;
+      if (settings.prayerEnabled) {
+        switch (prayer) {
+          case Prayer.fajr:
+            isNotificationActive = settings.prayerFajr;
+            break;
+          case Prayer.dhuhr:
+            isNotificationActive = settings.prayerDhuhr;
+            break;
+          case Prayer.asr:
+            isNotificationActive = settings.prayerAsr;
+            break;
+          case Prayer.maghrib:
+            isNotificationActive = settings.prayerMaghrib;
+            break;
+          case Prayer.isha:
+            isNotificationActive = settings.prayerIsha;
+            break;
+          default:
+            isNotificationActive = false;
+        }
+      }
+
       return Container(
         margin: const EdgeInsets.only(bottom: 10),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -475,13 +631,25 @@ class _PrayerPageState extends State<PrayerPage> {
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                prayer.label,
-                style: TextStyle(
-                  color: isNext ? Colors.black87 : Colors.white,
-                  fontWeight: isNext ? FontWeight.bold : FontWeight.w500,
-                  fontSize: 15,
-                ),
+              child: Row(
+                children: [
+                  Text(
+                    prayer.label,
+                    style: TextStyle(
+                      color: isNext ? Colors.black87 : Colors.white,
+                      fontWeight: isNext ? FontWeight.bold : FontWeight.w500,
+                      fontSize: 15,
+                    ),
+                  ),
+                  if (prayer.isObligatory && isNotificationActive) ...[
+                    const SizedBox(width: 6),
+                    Icon(
+                      Icons.notifications_active,
+                      size: 14,
+                      color: isNext ? appPrimaryDark : Colors.white70,
+                    ),
+                  ],
+                ],
               ),
             ),
             if (isNext)

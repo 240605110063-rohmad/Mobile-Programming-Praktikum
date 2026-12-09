@@ -22,8 +22,8 @@ class LocationService {
       if (!serviceEnabled) {
         throw const LocationFailure(
           LocationFailureReason.serviceDisabled,
-          'Layanan lokasi (GPS) perangkat sedang mati. Aktifkan lokasi lalu '
-          'coba lagi, atau cari kota secara manual.',
+          'Aktifkan layanan lokasi pada perangkat agar kami dapat mendeteksi '
+          'posisi Anda dan menampilkan informasi cuaca secara otomatis.',
         );
       }
 
@@ -92,8 +92,8 @@ class LocationService {
       if (error.code == 'LOCATION_SERVICES_DISABLED') {
         throw const LocationFailure(
           LocationFailureReason.serviceDisabled,
-          'Layanan lokasi (GPS) perangkat sedang mati. Aktifkan lokasi lalu '
-          'coba lagi.',
+          'Aktifkan layanan lokasi pada perangkat agar kami dapat mendeteksi '
+          'posisi Anda dan menampilkan informasi cuaca secara otomatis.',
         );
       }
       throw const LocationFailure(
@@ -139,6 +139,17 @@ class LocationService {
       await Geolocator.openAppSettings();
     } catch (_) {
       // Diabaikan.
+    }
+  }
+
+  /// Cek apakah layanan lokasi (GPS) aktif tanpa meminta izin atau koordinat.
+  /// Fallback ke `true` jika plugin tidak tersedia agar tidak salah menampilkan
+  /// pesan GPS mati pada perangkat/testing yang tidak mendukung pengecekan.
+  Future<bool> isLocationServiceEnabled() async {
+    try {
+      return await Geolocator.isLocationServiceEnabled();
+    } catch (_) {
+      return true;
     }
   }
 }

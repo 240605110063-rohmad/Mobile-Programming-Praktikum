@@ -16,6 +16,16 @@ class SharedPreferencesSettingsStore implements SettingsStore {
   static const _kClear = 'notifications.clear';
   static const _kHour = 'notifications.hour';
   static const _kMinute = 'notifications.minute';
+  // Salat
+  static const _kPrayerEnabled = 'notifications.prayerEnabled';
+  static const _kPrayerReminderMinutes = 'notifications.prayerReminderMinutes';
+  static const _kPrayerFajr = 'notifications.prayerFajr';
+  static const _kPrayerDhuhr = 'notifications.prayerDhuhr';
+  static const _kPrayerAsr = 'notifications.prayerAsr';
+  static const _kPrayerMaghrib = 'notifications.prayerMaghrib';
+  static const _kPrayerIsha = 'notifications.prayerIsha';
+  static const _kPrayerSound = 'notifications.prayerSound';
+  static const _kPrayerVibrate = 'notifications.prayerVibrate';
 
   @override
   Future<NotificationSettings> load() async {
@@ -27,6 +37,15 @@ class SharedPreferencesSettingsStore implements SettingsStore {
         clearAlerts: prefs.getBool(_kClear) ?? true,
         hour: prefs.getInt(_kHour) ?? 7,
         minute: prefs.getInt(_kMinute) ?? 0,
+        prayerEnabled: prefs.getBool(_kPrayerEnabled) ?? false,
+        prayerReminderMinutes: prefs.getInt(_kPrayerReminderMinutes) ?? 0,
+        prayerFajr: prefs.getBool(_kPrayerFajr) ?? true,
+        prayerDhuhr: prefs.getBool(_kPrayerDhuhr) ?? true,
+        prayerAsr: prefs.getBool(_kPrayerAsr) ?? true,
+        prayerMaghrib: prefs.getBool(_kPrayerMaghrib) ?? true,
+        prayerIsha: prefs.getBool(_kPrayerIsha) ?? true,
+        prayerSound: prefs.getBool(_kPrayerSound) ?? true,
+        prayerVibrate: prefs.getBool(_kPrayerVibrate) ?? true,
       );
     } catch (_) {
       // Penyimpanan tidak tersedia: pakai default agar aplikasi tetap jalan.
@@ -43,6 +62,15 @@ class SharedPreferencesSettingsStore implements SettingsStore {
       await prefs.setBool(_kClear, settings.clearAlerts);
       await prefs.setInt(_kHour, settings.hour);
       await prefs.setInt(_kMinute, settings.minute);
+      await prefs.setBool(_kPrayerEnabled, settings.prayerEnabled);
+      await prefs.setInt(_kPrayerReminderMinutes, settings.prayerReminderMinutes);
+      await prefs.setBool(_kPrayerFajr, settings.prayerFajr);
+      await prefs.setBool(_kPrayerDhuhr, settings.prayerDhuhr);
+      await prefs.setBool(_kPrayerAsr, settings.prayerAsr);
+      await prefs.setBool(_kPrayerMaghrib, settings.prayerMaghrib);
+      await prefs.setBool(_kPrayerIsha, settings.prayerIsha);
+      await prefs.setBool(_kPrayerSound, settings.prayerSound);
+      await prefs.setBool(_kPrayerVibrate, settings.prayerVibrate);
     } catch (_) {
       // Diabaikan: pengaturan tetap berlaku di sesi berjalan.
     }

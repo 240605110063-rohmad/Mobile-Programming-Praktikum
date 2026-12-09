@@ -1,5 +1,6 @@
 import '../models/forecast.dart';
 import '../models/notification_settings.dart';
+import '../models/prayer_times.dart';
 
 enum WeatherAlertKind { rain, clear }
 
@@ -15,9 +16,24 @@ class WeatherAlert {
   final WeatherAlertKind kind;
   final String title;
   final String body;
-
-  /// Tanggal prakiraan yang menjadi dasar pengingat.
   final DateTime day;
+}
+
+/// Satu notifikasi salat yang akan dijadwalkan.
+class PrayerAlert {
+  const PrayerAlert({
+    required this.kind,
+    required this.title,
+    required this.body,
+    required this.day,
+    this.reminderMinutes = 0,
+  });
+
+  final Prayer kind;
+  final String title;
+  final String body;
+  final DateTime day;
+  final int reminderMinutes; // 0 = tepat waktu, 5/10/15 = menit sebelumnya
 }
 
 const _rainIcons = {'09', '10', '11'};
@@ -47,15 +63,12 @@ bool _isClear(DailyForecast forecast) {
 }
 
 /// Menyusun rencana notifikasi dari prakiraan cuaca.
-///
-/// Aturan anti-duplikat: maksimal satu peringatan hujan dan satu informasi
-/// cerah, memakai hari terdekat yang cocok.
 List<WeatherAlert> buildWeatherAlerts({
   required List<DailyForecast> forecast,
   required NotificationSettings settings,
   required String locationLabel,
 }) {
-  if (!settings.enabled || !settings.hasAnyAlert) return const [];
+  if (!settings.enabled || !settings.hasAnyWeatherAlert) return const [];
 
   final alerts = <WeatherAlert>[];
 
@@ -90,6 +103,100 @@ List<WeatherAlert> buildWeatherAlerts({
           day: clear.date,
         ),
       );
+    }
+  }
+
+  return alerts;
+}
+
+String _prayerMessage(Prayer prayer) {
+  switch (prayer) {
+    case Prayer.fajr:
+      return 'Waktu salat Subuh telah tiba. Mari tunaikan salat tepat waktu.';
+    case Prayer.dhuhr:
+      return 'Waktu salat Zuhur telah tiba. Jangan lupa menunaikan salat.';
+    case Prayer.asr:
+      return 'Waktu salat Asar telah tiba. Mari tunaikan salat tepat waktu.';
+    case Prayer.maghrib:
+      return 'Waktu salat Magrib telah tiba. Semoga ibadah kita selalu terjaga.';
+    case Prayer.isha:
+      return 'Waktu salat Isya telah tiba. Mari tutup aktivitas hari ini dengan ibadah.';
+    case Prayer.sunrise:
+      return 'Waktu Syuruq telah tiba.';
+  }
+}
+
+/// Menyusun rencana notifikasi salat dari jadwal salat aktual.
+List<PrayerAlert> buildPrayerAlerts({
+  required PrayerTimes prayerTimes,
+  required NotificationSettings settings,
+  required String locationLabel,
+  DateTime Function()? clock,
+}) {
+  if (!settings.prayerEnabled || !settings.hasAnyPrayerAlert) return const [];
+
+  final now = clock != null ? clock() : DateTime.now();
+  final alerts = <PrayerAlert>[];
+
+  for (final prayer in Prayer.values) {
+    if (!prayer.isObligatory) continue;
+
+    bool enabledForPrayer = false;
+    switch (prayer) {
+      case Prayer.fajr:
+        enabledForPrayer = settings.prayerFajr;
+        break;
+      case Prayer.dhuhr:
+        enabledForPrayer = settings.prayerDhuhr;
+        break;
+      case Prayer.asr:
+        enabledForPrayer = settings.prayerAsr;
+        break;
+      case Prayer.maghrib:
+        enabledForPrayer = settings.prayerMaghrib;
+        break;
+      case Prayer.isha:
+        enabledForPrayer = settings.prayerIsha;
+        break;
+      case Prayer.sunrise:
+        enabledForPrayer = false;
+        break;
+    }
+    if (!enabledForPrayer) continue;
+
+    final targetTime = prayerTimes.times[prayer];
+    if (targetTime == null) continue;
+
+    // 1. Notifikasi tepat waktu salat
+    if (targetTime.isAfter(now)) {
+      alerts.add(
+        PrayerAlert(
+          kind: prayer,
+          title: 'Sudah Masuk Waktu ${prayer.label}',
+          body: _prayerMessage(prayer),
+          day: targetTime,
+          reminderMinutes: 0,
+        ),
+      );
+    }
+
+    // 2. Notifikasi pengingat sebelum waktu salat (mis. 5, 10, 15 menit sebelumnya)
+    final reminderMinutes = settings.prayerReminderMinutes;
+    if (reminderMinutes > 0) {
+      final reminderTime = targetTime.subtract(Duration(minutes: reminderMinutes));
+      if (reminderTime.isAfter(now)) {
+        alerts.add(
+          PrayerAlert(
+            kind: prayer,
+            title: 'Pengingat Waktu ${prayer.label}',
+            body:
+                'Waktu salat ${prayer.label} untuk $locationLabel akan tiba '
+                'dalam $reminderMinutes menit.',
+            day: reminderTime,
+            reminderMinutes: reminderMinutes,
+          ),
+        );
+      }
     }
   }
 

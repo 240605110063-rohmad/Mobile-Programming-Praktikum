@@ -209,6 +209,18 @@ void main() {
       );
     });
 
+    test('akses API dilarang dipetakan ke ApiKeyForbiddenException', () async {
+      final service = WeatherService(
+        client: _client(weatherStatus: 403),
+        apiKey: _apiKey,
+      );
+
+      await expectLater(
+        service.searchByCity('Malang'),
+        throwsA(isA<ApiKeyForbiddenException>()),
+      );
+    });
+
     test('API key kosong tidak memanggil jaringan', () async {
       var called = false;
       final service = WeatherService(

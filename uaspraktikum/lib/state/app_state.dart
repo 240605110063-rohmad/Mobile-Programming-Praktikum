@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 
 import '../models/notification_settings.dart';
+import '../models/prayer_times.dart';
 import '../models/weather_bundle.dart';
 import '../services/location_service.dart';
 import '../services/notification_service.dart';
@@ -38,22 +39,28 @@ class AppState extends ChangeNotifier {
   NotificationSettings settings;
 
   WeatherBundle? _weather;
+  PrayerTimes? _prayerTimes;
 
   double? _latitude;
   double? _longitude;
   String _locationLabel = 'Lokasi belum ditentukan';
   bool _settingsLoading = false;
   List<WeatherAlert> _scheduledAlerts = const [];
+  List<PrayerAlert> _scheduledPrayerAlerts = const [];
   String? _scheduleMessage;
+  String? _prayerScheduleMessage;
 
   WeatherBundle? get weather => _weather;
+  PrayerTimes? get prayerTimes => _prayerTimes;
   double? get latitude => _latitude;
   double? get longitude => _longitude;
   String get locationLabel => _locationLabel;
   bool get hasLocation => _latitude != null && _longitude != null;
   bool get settingsLoading => _settingsLoading;
   List<WeatherAlert> get scheduledAlerts => _scheduledAlerts;
+  List<PrayerAlert> get scheduledPrayerAlerts => _scheduledPrayerAlerts;
   String? get scheduleMessage => _scheduleMessage;
+  String? get prayerScheduleMessage => _prayerScheduleMessage;
 
   /// Muat pengaturan tersimpan (dipanggil sekali saat aplikasi dibuka).
   Future<void> loadSettings() async {
@@ -79,12 +86,20 @@ class AppState extends ChangeNotifier {
     await refreshWeatherNotifications();
   }
 
+  /// Dipanggil halaman jadwal salat setelah berhasil mengambil data jadwal salat.
+  Future<void> updatePrayerTimes(PrayerTimes times) async {
+    _prayerTimes = times;
+    notifyListeners();
+    await refreshPrayerNotifications();
+  }
+
   /// Simpan pengaturan lalu jadwalkan ulang notifikasi (lokasi bisa berubah).
   Future<void> applySettings(NotificationSettings next) async {
     settings = next;
     notifyListeners();
     await settingsStore.save(next);
     await refreshWeatherNotifications();
+    await refreshPrayerNotifications();
   }
 
   Future<bool> requestNotificationPermission() =>
@@ -98,17 +113,17 @@ class AppState extends ChangeNotifier {
     final bundle = _weather;
     if (bundle == null) return;
 
-    if (!settings.enabled || !settings.hasAnyAlert) {
-      await scheduler.cancelAll();
+    if (!settings.enabled || !settings.hasAnyWeatherAlert) {
+      await scheduler.cancelWeatherAlerts();
       _scheduledAlerts = const [];
       _scheduleMessage = settings.enabled
-          ? 'Aktifkan minimal satu jenis pengingat.'
+          ? 'Aktifkan minimal satu jenis pengingat cuaca.'
           : 'Notifikasi cuaca dinonaktifkan.';
       notifyListeners();
       return;
     }
 
-    final alerts = await scheduler.syncForecast(
+    final alerts = await scheduler.syncWeatherForecast(
       forecast: bundle.forecast,
       settings: settings,
       locationLabel: _locationLabel,
@@ -117,6 +132,35 @@ class AppState extends ChangeNotifier {
     _scheduleMessage = alerts.isEmpty
         ? 'Belum ada prakiraan hujan/cerah untuk dijadwalkan.'
         : '${alerts.length} pengingat dijadwalkan pukul ${settings.reminderLabel}.';
+    notifyListeners();
+  }
+
+  /// Susun ulang notifikasi waktu salat dari jadwal salat yang sedang ditampilkan.
+  Future<void> refreshPrayerNotifications() async {
+    final times = _prayerTimes;
+    if (times == null) return;
+
+    if (!settings.prayerEnabled || !settings.hasAnyPrayerAlert) {
+      await scheduler.cancelPrayerAlerts();
+      _scheduledPrayerAlerts = const [];
+      _prayerScheduleMessage = settings.prayerEnabled
+          ? 'Aktifkan minimal satu waktu salat.'
+          : 'Notifikasi salat dinonaktifkan.';
+      notifyListeners();
+      return;
+    }
+
+    final timezone = await resolveTimezone() ?? times.timezone;
+    final alerts = await scheduler.syncPrayerSchedule(
+      prayerTimes: times,
+      settings: settings,
+      locationLabel: _locationLabel,
+      timezone: timezone,
+    );
+    _scheduledPrayerAlerts = alerts;
+    _prayerScheduleMessage = alerts.isEmpty
+        ? 'Semua jadwal salat hari ini sudah terlewat.'
+        : '${alerts.length} pengingat salat aktif (${settings.prayerReminderLabel}).';
     notifyListeners();
   }
 
@@ -135,5 +179,6 @@ class AppState extends ChangeNotifier {
   /// Refresh notifikasi setelah pengguna kembali ke aplikasi/lokasi berubah.
   void refreshInBackground() {
     unawaited(refreshWeatherNotifications());
+    unawaited(refreshPrayerNotifications());
   }
 }

@@ -31,6 +31,15 @@ class ApiKeyInvalidException extends AppException {
       );
 }
 
+/// Akses API key ditolak/terlarang (HTTP 403).
+class ApiKeyForbiddenException extends AppException {
+  const ApiKeyForbiddenException()
+    : super(
+        'Akses OpenWeatherMap dilarang (HTTP 403). Akun atau paket layanan Anda '
+        'tidak memiliki akses ke endpoint ini.',
+      );
+}
+
 /// Nama kota/lokasi tidak ditemukan oleh layanan geocoding.
 class LocationNotFoundException extends AppException {
   LocationNotFoundException(this.query)

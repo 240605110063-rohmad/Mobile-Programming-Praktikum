@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'pages/home_shell.dart';
+import 'config/api_config.dart';
+import 'pages/auth_gate.dart';
 import 'services/location_service.dart';
 import 'services/notification_service.dart';
 import 'services/prayer_service.dart';
@@ -10,6 +12,11 @@ import 'state/app_state.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  await Supabase.initialize(
+    url: ApiConfig.supabaseUrl,
+    publishableKey: ApiConfig.supabasePublishableKey,
+  );
 
   final scheduler = LocalNotificationScheduler();
   await scheduler.ensureInitialized();
@@ -27,10 +34,17 @@ Future<void> main() async {
 }
 
 class MyApp extends StatefulWidget {
-  const MyApp({super.key, this.appState});
+  const MyApp({
+    super.key,
+    this.appState,
+    this.initialHome,
+  });
 
   /// Dapat diinjeksi pada pengujian; jika null dibuat otomatis.
   final AppState? appState;
+
+  /// Dapat diinjeksi pada pengujian widget untuk bypass AuthGate jika diperlukan.
+  final Widget? initialHome;
 
   @override
   State<MyApp> createState() => _MyAppState();
@@ -71,7 +85,7 @@ class _MyAppState extends State<MyApp> {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.lightBlue),
         useMaterial3: true,
       ),
-      home: HomeShell(appState: _appState),
+      home: widget.initialHome ?? AuthGate(appState: _appState),
     );
   }
 }

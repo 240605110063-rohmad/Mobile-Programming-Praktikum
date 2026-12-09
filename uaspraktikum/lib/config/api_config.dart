@@ -19,6 +19,14 @@ class ApiConfig {
     'OPENWEATHER_API_KEY',
   );
 
+  /// Konfigurasi Supabase dibaca dari compile-time environment variable.
+  /// Gunakan `--dart-define-from-file=env.json` saat menjalankan aplikasi.
+  static const String supabaseUrl = String.fromEnvironment('SUPABASE_URL');
+
+  static const String supabasePublishableKey = String.fromEnvironment(
+    'SUPABASE_PUBLISHABLE_KEY',
+  );
+
   static const String host = 'api.openweathermap.org';
 
   static const String currentWeatherPath = '/data/2.5/weather';

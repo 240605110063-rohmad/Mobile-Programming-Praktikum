@@ -120,9 +120,22 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Cari nama kota...'), findsOneWidget);
+    expect(find.text('Cari lokasi...'), findsOneWidget);
     expect(find.byIcon(Icons.my_location), findsOneWidget);
     expect(find.textContaining('Izin lokasi dipakai'), findsOneWidget);
+  });
+
+  testWidgets('search box awal kosong dengan placeholder abu-abu', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_app(weatherService: _FakeWeatherService()));
+    await tester.pumpAndSettle();
+
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.controller!.text, isEmpty);
+    expect(field.decoration!.hintText, 'Cari lokasi...');
+    expect(field.decoration!.hintStyle?.color, Colors.grey);
+    expect(field.style?.color, Colors.black87);
   });
 
   testWidgets('pencarian manual Malang menampilkan data cuaca', (tester) async {
@@ -144,6 +157,31 @@ void main() {
     expect(find.text('Perkiraan 5 Hari Kedepan'), findsOneWidget);
   });
 
+  testWidgets('hapus teks pencarian tidak mengubah lokasi aktif', (
+    tester,
+  ) async {
+    final service = _FakeWeatherService();
+
+    await tester.pumpWidget(
+      _app(
+        weatherService: service,
+        locationService: const _FakeLocationService(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Kota Malang'), findsOneWidget);
+    final callsAfterGps = service.calls;
+
+    await tester.enterText(find.byType(TextField), 'Bandung');
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+
+    expect(find.text('Kota Malang'), findsOneWidget);
+    expect(service.calls, callsAfterGps);
+  });
+
   testWidgets('GPS dipakai saat tombol lokasi saya ditekan', (tester) async {
     final service = _FakeWeatherService();
 
@@ -157,6 +195,25 @@ void main() {
 
     expect(find.text('Kota Malang'), findsOneWidget);
     expect(service.calls, greaterThan(0));
+  });
+
+  testWidgets('startup GPS tidak fallback ke Jakarta', (tester) async {
+    String? requestedCity = 'not-called';
+    final service = _FakeWeatherService(
+      onRequest: (city) => requestedCity = city,
+    );
+
+    await tester.pumpWidget(
+      _app(
+        weatherService: service,
+        locationService: const _FakeLocationService(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(requestedCity, isNull);
+    expect(find.textContaining('Jakarta'), findsNothing);
+    expect(find.textContaining('Mountain View'), findsNothing);
   });
 
   testWidgets('izin ditolak permanen tidak membuat aplikasi crash', (
@@ -200,9 +257,8 @@ void main() {
   });
 
   testWidgets('root MyApp dapat dirender tanpa crash', (tester) async {
-    await tester.pumpWidget(const MyApp());
+    await tester.pumpWidget(const MyApp(initialHome: SizedBox()));
     await tester.pump();
-    expect(find.byType(TextField), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
